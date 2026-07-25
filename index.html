@@ -128,7 +128,7 @@ input.filled{background:#e8f5e9;border-color:#1D9E75}
 <body>
 <div class="app">
   <h1>泳力評価システム</h1>
-  <p class="sub">推定式を用いたレース各局面の標準タイムモデルと比較した評価システム（長水路50mプール）</p>
+  <p class="sub">推定式を用いたレース各局面タイムの標準モデルとの比較（長水路50mプール）</p>
 
   <div class="tabs">
     <button class="tab-btn active" onclick="showTab('tab-eval',this)">評価</button>
@@ -701,8 +701,12 @@ function evaluate(){
     var rD=[]; for(var i=0;i<5;i++) rD.push(avgScore(grpS[i]));
     var rv=[],rh=[]; for(var i=0;i<5;i++){rv.push(rD[i]!==null?rD[i]:3);rh.push(rD[i]!==null);}
 
+    // World Aquatics Swimming Points（★_lastResult より先に計算）
+    var course=document.getElementById("course").value;
+    var waP=calcWAPoints(document.getElementById("sg").value,document.getElementById("se").value,AT,course);
+
     _lastResult={gender:document.getElementById("sg").value,event:document.getElementById("se").value,
-      totalTime:T,memo:document.getElementById("memo").value,scores:rv,hasData:rh,
+      totalTime:AT,memo:document.getElementById("memo").value,scores:rv,hasData:rh,
       times:times.map(function(t){return parseFloat(t.toFixed(2));}),
       stdVals:svActual.map(function(s){return parseFloat(s.toFixed(2));}),
       stdTarget:svTarget.map(function(s){return parseFloat(s.toFixed(2));}),
@@ -710,10 +714,6 @@ function evaluate(){
       phaseScores:scores,phases:pd.p,radarScores:rD,pctScores:pctScores};
 
     document.getElementById("result-area").style.display="block";
-
-    // World Aquatics Swimming Points (P = 1000 * (B/T)^3, 小数点以下切り捨て)
-    var course=document.getElementById("course").value;
-    var waP=calcWAPoints(document.getElementById("sg").value,document.getElementById("se").value,AT,course);
     var waPtarget=calcWAPoints(document.getElementById("sg").value,document.getElementById("se").value,T,course);
     var waWrap=document.getElementById("wa-points-wrap");
     if(waP!==null){
@@ -1054,8 +1054,8 @@ function drawPhaseChart(phases, times, svActual, svTarget){
     +'<text x="'+(lx+10)+'" y="'+(ly+4)+'" font-size="9" fill="#333">実測</text>';
   s+='<line x1="'+lx+'" y1="'+(ly+16)+'" x2="'+(lx+8)+'" y2="'+(ly+16)+'" stroke="#bbb" stroke-width="1.5" stroke-dasharray="4,2"/>'
     +'<text x="'+(lx+10)+'" y="'+(ly+20)+'" font-size="9" fill="#333">目標標準</text>';
-  s+='<text x="'+lx+'" y="'+(ly+36)+'" font-size="8" fill="#1D9E75">+Xs 速い</text>';
-  s+='<text x="'+lx+'" y="'+(ly+48)+'" font-size="8" fill="#C03030">−Xs 遅い</text>';
+  s+='<text x="'+lx+'" y="'+(ly+36)+'" font-size="8" fill="#C03030">+Xs 速い</text>';
+  s+='<text x="'+lx+'" y="'+(ly+48)+'" font-size="8" fill="#1D9E75">−Xs 遅い</text>';
 
   s+='</svg>';
 
@@ -1116,7 +1116,7 @@ function drawPhaseChart(phases, times, svActual, svTarget){
   // ドットと差分ラベル
   diffs.forEach(function(d,i){
     var tx=xp2(i), ty=yp2(d);
-    var dotCol=d>0.001?'#1D9E75':(d<-0.001?'#C03030':'#888');
+    var dotCol=d>0.001?'#C03030':(d<-0.001?'#1D9E75':'#888');
     var anchor=i===0?'start':(i===n-1?'end':'middle');
     var dStr=(d>=0?'+':'')+d.toFixed(2)+'s';
     // ラベルは速い(負)→上、遅い(正)→下
@@ -1220,24 +1220,40 @@ function drawCompLineChart(entries){
     el.innerHTML='<p style="font-size:12px;color:#aaa;text-align:center;padding:12px">種目が異なるため折線グラフは表示できません</p>';
     return;
   }
-  var phases=entries[0].phases, n=phases.length;
+  var phases=entries[0].phases;
+  if(!phases){
+    var _len=entries[0].times?entries[0].times.length:0;
+    if(_len===0){el.innerHTML='<p style="font-size:12px;color:#aaa;text-align:center;padding:12px">局面データが見つかりません（再評価して保存し直してください）</p>';return;}
+    phases=entries[0].times.map(function(_,i){return '局面'+(i+1);});
+  }
+  var n=phases.length;
   var isDiff=(_compChartMode==='diff');
-  var baseStd=entries[0].stdTarget||entries[0].stdVals||[];
+
+  // ★ 基準を「第1選択エントリの実タイム」に変更（モデル標準→実測値）
+  var baseRef=entries[0].times||[];
+
   var W=680,H=260,PL=50,PR=120,PT=24,PB=68;
   var cW=W-PL-PR,cH=H-PT-PB;
   function xp(i){return PL+(i/(n-1))*cW;}
+
+  // Y軸範囲: 差分モードは entry0 との差、絶対値モードは生タイム
   var allVals=[];
   entries.forEach(function(e){
-    var vals=isDiff?e.times.map(function(t,i){return t-(baseStd[i]||0);}):e.times;
+    var vals=isDiff
+      ? e.times.map(function(t,i){return (baseRef[i]||0)-t;})  // 正=速い, 負=遅い
+      : e.times;
     allVals=allVals.concat(vals);
   });
-  if(!isDiff)allVals=allVals.concat(baseStd);
-  else allVals.push(0);
+  if(isDiff) allVals.push(0);
+  else allVals=allVals.concat(baseRef);
   var yMin=Math.min.apply(null,allVals),yMax=Math.max.apply(null,allVals);
   var span=Math.max(yMax-yMin,0.3),pad=span*0.3;
   yMin=yMin-pad; yMax=yMax+pad;
   function yp(v){return PT+(1-(v-yMin)/(yMax-yMin))*cH;}
+
   var s='<svg width="100%" viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica Neue,Arial,sans-serif">';
+
+  // グリッド
   for(var gi=0;gi<=5;gi++){
     var gv=yMin+(yMax-yMin)*gi/5,gy=yp(gv);
     var isZ=isDiff&&Math.abs(gv)<0.005;
@@ -1246,56 +1262,79 @@ function drawCompLineChart(entries){
   }
   s+='<line x1="'+PL+'" y1="'+PT+'" x2="'+PL+'" y2="'+(PT+cH)+'" stroke="#ccc" stroke-width="1"/>';
   s+='<line x1="'+PL+'" y1="'+(PT+cH)+'" x2="'+(W-PR)+'" y2="'+(PT+cH)+'" stroke="#ccc" stroke-width="1"/>';
-  if(!isDiff&&baseStd.length){
-    var sp=baseStd.map(function(v,i){return xp(i).toFixed(1)+','+yp(v).toFixed(1);}).join(' ');
-    s+='<polyline points="'+sp+'" fill="none" stroke="#bbb" stroke-width="1.5" stroke-dasharray="5,3"/>';
-    baseStd.forEach(function(v,i){s+='<circle cx="'+xp(i).toFixed(1)+'" cy="'+yp(v).toFixed(1)+'" r="3" fill="#ccc"/>';});
-  } else if(isDiff){
+
+  if(isDiff){
+    // 差分モード: 0ライン（第1エントリ基準）のアノテーション
     var y0=yp(0);
-    s+='<text x="'+PL+'" y="'+(y0-4)+'" font-size="8" fill="#666">← 標準</text>';
-    s+='<text x="'+(PL+2)+'" y="'+(y0+12)+'" font-size="8" fill="#C03030" opacity="0.8">遅い▼</text>';
-    s+='<text x="'+(PL+2)+'" y="'+(y0-7)+'" font-size="8" fill="#1D9E75" opacity="0.8">速い▲</text>';
+    s+='<text x="'+PL+'" y="'+(y0-4)+'" font-size="8" fill="#555">← 第1エントリ基準</text>';
+    s+='<text x="'+(PL+2)+'" y="'+(y0-10)+'" font-size="8" fill="#1D9E75" opacity="0.8">速い▲</text>';
+    s+='<text x="'+(PL+2)+'" y="'+(y0+16)+'" font-size="8" fill="#C03030" opacity="0.8">遅い▼</text>';
+    // 背景色: 上=速い(薄緑), 下=遅い(薄赤)
+    s+='<rect x="'+PL+'" y="'+PT+'" width="'+cW+'" height="'+(y0-PT).toFixed(1)+'" fill="rgba(29,158,117,0.04)"/>';
+    s+='<rect x="'+PL+'" y="'+y0.toFixed(1)+'" width="'+cW+'" height="'+(PT+cH-y0).toFixed(1)+'" fill="rgba(192,48,48,0.04)"/>';
   }
+
+  // 各エントリの折れ線
   entries.forEach(function(entry,ei){
     var col=COMP_COLORS[ei];
-    var dash=ei===0?'':'6,4';
-    var vals=isDiff?entry.times.map(function(t,i){return t-(baseStd[i]||0);}):entry.times;
+    var lineW=ei===0?2.5:2;
+    var dash=ei===0?'':(ei===1?'6,4':(ei===2?'4,2':'8,2'));
+    var vals=isDiff
+      ? entry.times.map(function(t,i){return (baseRef[i]||0)-t;})
+      : entry.times;
+
     var pts=vals.map(function(v,i){return xp(i).toFixed(1)+','+yp(v).toFixed(1);}).join(' ');
-    s+='<polyline points="'+pts+'" fill="none" stroke="'+col+'" stroke-width="'+(ei===0?2.5:2)+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+' stroke-linejoin="round"/>';
+    s+='<polyline points="'+pts+'" fill="none" stroke="'+col+'" stroke-width="'+lineW+'"'
+      +(dash?' stroke-dasharray="'+dash+'"':'')+' stroke-linejoin="round"/>';
+
     vals.forEach(function(v,i){
       var tx=xp(i),ty=yp(v);
       var anchor=i===0?'start':(i===n-1?'end':'middle');
-      var dy=(isDiff?v>0:v>=(baseStd[i]||v))?12:-7;
-      s+='<circle cx="'+tx.toFixed(1)+'" cy="'+ty.toFixed(1)+'" r="'+(ei===0?4.5:3.5)+'" fill="'+col+'" stroke="#fff" stroke-width="1.2"/>';
-      if(ei===0||entries.length===2){
-        s+='<text x="'+tx.toFixed(1)+'" y="'+(ty+dy).toFixed(1)+'" text-anchor="'+anchor+'" font-size="8" fill="'+col+'">'+v.toFixed(2)+'</text>';
+      // ★ 差分モード: 速い=緑, 遅い=赤。絶対値モード: エントリ色
+      var dotCol=col;
+      var textCol=col;
+      if(isDiff && ei>0){
+        dotCol=v>0.001?'#1D9E75':(v<-0.001?'#C03030':'#888');
+        textCol=dotCol;
+      }
+      // ラベルの上下: 差分モードはv<0(遅い)=下, 絶対値モードはbaseRef以上(遅い)=下
+      var dy=(isDiff?v<0:v>=(baseRef[i]||v))?12:-7;
+      s+='<circle cx="'+tx.toFixed(1)+'" cy="'+ty.toFixed(1)+'" r="'+(ei===0?4.5:3.5)+'" fill="'+dotCol+'" stroke="#fff" stroke-width="1.2"/>';
+      // ★ 差分モードは全エントリにラベル, 絶対値モードは entry0 と2件比較時のみ
+      var showLabel=(isDiff || ei===0 || entries.length===2);
+      if(showLabel){
+        var labelStr=isDiff
+          ? (v>=0?'+':'')+v.toFixed(2)+'s'
+          : v.toFixed(2)+'s';
+        s+='<text x="'+tx.toFixed(1)+'" y="'+(ty+dy).toFixed(1)+'" text-anchor="'+anchor+'" font-size="8" fill="'+textCol+'">'+labelStr+'</text>';
       }
     });
   });
+
+  // X軸ラベル
   phases.forEach(function(p,i){
     var tx=xp(i),anchor=i===0?'start':(i===n-1?'end':'middle');
     var short=p.replace('ターン・','T-').replace('ストローク','Str').replace('スタート','Start').replace('フィニッシュ','Fin');
     s+='<text x="'+tx.toFixed(1)+'" y="'+(PT+cH+14)+'" text-anchor="'+anchor+'" font-size="8.5" fill="#555">'+short+'</text>';
   });
-  s+='<text x="10" y="'+(PT+cH/2)+'" text-anchor="middle" font-size="9" fill="#888" transform="rotate(-90 10 '+(PT+cH/2)+')">'+(isDiff?'差分 (s)':'局面タイム (s)')+'</text>';
+  s+='<text x="10" y="'+(PT+cH/2)+'" text-anchor="middle" font-size="9" fill="#888" transform="rotate(-90 10 '+(PT+cH/2)+')">'+( isDiff?'差分 (s)':'局面タイム (s)')+'</text>';
+
+  // 右側凡例
   var lx=W-PR+10,ly=PT;
-  if(!isDiff){
-    s+='<line x1="'+lx+'" y1="'+(ly+6)+'" x2="'+(lx+16)+'" y2="'+(ly+6)+'" stroke="#bbb" stroke-width="1.5" stroke-dasharray="4,2"/>';
-    s+='<text x="'+(lx+19)+'" y="'+(ly+10)+'" font-size="8.5" fill="#888">目標標準</text>';
-    ly+=16;
-  }
   entries.forEach(function(e,ei){
     var col=COMP_COLORS[ei];
+    var refLabel=ei===0?' ★基準':'';
     s+='<line x1="'+lx+'" y1="'+(ly+6)+'" x2="'+(lx+16)+'" y2="'+(ly+6)+'" stroke="'+col+'" stroke-width="2"'+(ei>0?' stroke-dasharray="5,3"':'')+'/>';
     s+='<circle cx="'+(lx+8)+'" cy="'+(ly+6)+'" r="3" fill="'+col+'"/>';
-    var lbl=((e.memo||'記録'+(ei+1))+' '+e.totalTime.toFixed(2)+'s');
-    if(lbl.length>13)lbl=lbl.slice(0,13)+'…';
+    var lbl=((e.memo||'記録'+(ei+1))+' '+e.totalTime.toFixed(2)+'s'+refLabel);
+    if(lbl.length>15)lbl=lbl.slice(0,15)+'…';
     s+='<text x="'+(lx+19)+'" y="'+(ly+10)+'" font-size="8.5" fill="'+col+'">'+lbl+'</text>';
     ly+=15;
   });
   s+='</svg>';
   el.innerHTML=s;
 }
+
 function renderComp(){
   if(_selComp.length<2){document.getElementById("comp-card").style.display="none";return;}
   var h=getHistory(),entries=[];
@@ -1320,10 +1359,23 @@ function renderComp(){
     for(var pi=0;pi<phases.length;pi++){
       dh+='<tr><td style="padding:5px 8px;color:#555;border-bottom:1px solid #f2f2f2">'+phases[pi]+'</td>';
       for(var i=0;i<entries.length;i++){
-        var s=entries[i].phaseScores[pi],t=entries[i].times[pi];
+        var ps=entries[i].phaseScores||[];
+        var s=ps[pi]!=null?ps[pi]:3;
+        var t=(entries[i].times&&entries[i].times[pi]!=null)?entries[i].times[pi]:0;
         var pv=entries[i].pctScores?entries[i].pctScores[pi]:null;
         var pStr=pv!==null?(pv>=0?"+":"")+pv.toFixed(1)+'%':"";
-        dh+='<td style="padding:5px 8px;text-align:center;border-bottom:1px solid #f2f2f2"><span class="bx b'+s+'">'+s+'</span><br><span style="font-size:11px;color:#aaa">'+t.toFixed(2)+'s'+(zStr?' '+pStr:'')+'</span></td>';
+        // ★ 第1エントリとの比較で色付け
+        var t0=(entries[0].times&&entries[0].times[pi]!=null)?entries[0].times[pi]:null;
+        var timeCol='#555';
+        if(i>0&&t0!==null){
+          timeCol=t<t0-0.001?'#1D9E75':(t>t0+0.001?'#C03030':'#555');
+        }
+        var diffStr='';
+        if(i>0&&t0!==null){
+          var td=t0-t; // 正=第1より速い, 負=遅い
+          diffStr='<br><span style="font-size:10px;font-weight:700;color:'+timeCol+'">'+(td>=0?'+':'')+td.toFixed(2)+'s</span>';
+        }
+        dh+='<td style="padding:5px 8px;text-align:center;border-bottom:1px solid #f2f2f2"><span class="bx b'+s+'">'+s+'</span><br><span style="font-size:11px;font-weight:700;color:'+timeCol+'">'+t.toFixed(2)+'s</span>'+diffStr+(pv!==null?'<br><span style="font-size:10px;color:#aaa">'+pStr+'</span>':'')+'</td>';
       }
       dh+='</tr>';
     }
